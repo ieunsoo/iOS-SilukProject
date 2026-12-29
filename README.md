@@ -14,6 +14,15 @@ TrueDepth 카메라로 사용자의 표정을 실시간으로 추적하여, 정�
 
 일부 운동은 세부 단계(sub-step)로 나뉘어 있습니다. 예를 들어 윙크 운동은 왼쪽 눈과 오른쪽 눈을 번갈아 감아야 하고, 입 옆으로 움직이기 운동은 좌우를 번갈아 수행해야 합니다. 이런 운동은 필요한 blend shape 앵커와 함께 제외되어야 할 앵커까지 함께 확인해서 각 방향을 독립적으로 인식합니다.
 
+## 스크린샷
+<div class="gallery">
+  <img width="330" alt="image" src="https://github.com/user-attachments/assets/c4eb06f5-8868-4d28-9518-6a6db8f5babb" />
+  <img width="330" alt="image" src="https://github.com/user-attachments/assets/a6b5a194-eda8-4a71-b1f5-56ffdf4e9f9b" />
+  <img width="330" alt="image" src="https://github.com/user-attachments/assets/b1383681-02c2-45ae-80ae-f8835c902bf3" />
+</div>
+
+
+## 설명
 ### 운동 목록
 
 | 운동 | 인식 방식 |
