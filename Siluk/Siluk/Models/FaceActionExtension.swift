@@ -5,6 +5,17 @@ import SceneKit
 extension FaceAction {
     static let defaultRoutine: [FaceAction] = [
         FaceAction(
+            id: "smile",
+            name: "활짝 웃기",
+            instruction: "크게 미소 지으세요",
+            imageName: "smile",
+            requiredAnchors: [.mouthSmileLeft, .mouthSmileRight],
+            detectionMode: .all,
+            repeatGoal: 5,
+            actionDescription: "활짝 웃어 볼 근육을 올리고 밝은 표정을 만듭니다",
+            recognitionTip: "치아를 살짝 보이며 양쪽 입꼬리를 최대한 높이 올리세요"
+        ),
+        FaceAction(
             id: "eyeWink",
             name: "눈 윙크하기",
             instruction: "왼쪽 눈부터 시작하세요",
@@ -99,17 +110,6 @@ extension FaceAction {
             repeatGoal: 5,
             actionDescription: "혀를 내밀어 혀와 턱 아래 근육을 스트레칭합니다",
             recognitionTip: "혀를 가능한 한 길게 내미세요"
-        ),
-        FaceAction(
-            id: "smile",
-            name: "활짝 웃기",
-            instruction: "크게 미소 지으세요",
-            imageName: "smile",
-            requiredAnchors: [.mouthSmileLeft, .mouthSmileRight],
-            detectionMode: .all,
-            repeatGoal: 5,
-            actionDescription: "활짝 웃어 볼 근육을 올리고 밝은 표정을 만듭니다",
-            recognitionTip: "치아를 살짝 보이며 양쪽 입꼬리를 최대한 높이 올리세요"
         ),
         FaceAction(
             id: "mouthFrown",
