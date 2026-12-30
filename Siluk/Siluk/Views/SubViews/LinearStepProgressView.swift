@@ -14,6 +14,7 @@ struct LinearStepProgressView: View {
     let currentStep: Int
     let totalSteps: Int
     let currentAction: FaceAction?
+    var leadingTitle: String? = nil
     var onSettingsTap: () -> Void = {}
 
     private var progress: Double {
@@ -28,11 +29,18 @@ struct LinearStepProgressView: View {
             
             // Linear progress bar with the step counter on its right
             HStack(spacing: 12) {
-                Button(action: onSettingsTap, label: {
-                    Image(systemName: "gearshape")
-                        .font(.system(size: 20, weight: .semibold))
+                if let leadingTitle {
+                    Text(leadingTitle)
+                        .font(.system(size: 17, weight: .bold))
                         .foregroundStyle(Color.white)
-                })
+                        .fixedSize()
+                } else {
+                    Button(action: onSettingsTap, label: {
+                        Image(systemName: "gearshape")
+                            .font(.system(size: 20, weight: .semibold))
+                            .foregroundStyle(Color.white)
+                    })
+                }
 
                 VStack{
                     GeometryReader { geometry in
