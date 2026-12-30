@@ -3,6 +3,20 @@ import ARKit
 import SceneKit
 
 extension FaceAction {
+    static let tutorialRoutine: [FaceAction] = [
+        FaceAction(
+            id: "smile",
+            name: "활짝 웃기",
+            instruction: "크게 미소 지으세요",
+            imageName: "smile",
+            requiredAnchors: [.mouthSmileLeft, .mouthSmileRight],
+            detectionMode: .all,
+            repeatGoal: 3,
+            actionDescription: "활짝 웃어 볼 근육을 올리고 밝은 표정을 만듭니다",
+            recognitionTip: "치아를 살짝 보이며 양쪽 입꼬리를 최대한 높이 올리세요"
+        )
+    ]
+
     static let defaultRoutine: [FaceAction] = [
         FaceAction(
             id: "smile",

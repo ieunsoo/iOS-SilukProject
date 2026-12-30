@@ -5,8 +5,16 @@ import SceneKit
 import AVFoundation
 import UIKit
 
+enum OnboardingPhase {
+    case intro
+    case tutorial
+    case completed
+}
+
 @MainActor
 final class FaceTrackingViewModel: ObservableObject {
+    private static let hasLaunchedBeforeKey = "hasLaunchedBefore"
+
     @Published var isSupported: Bool = true
     @Published var statusMessage: String = "초기화 중..."
     @Published var routine: [FaceAction] = FaceAction.defaultRoutine
@@ -15,11 +23,17 @@ final class FaceTrackingViewModel: ObservableObject {
     @Published var isRoutineComplete: Bool = false
     @Published var isTransitioning: Bool = false // Added transition state
     @Published var cameraAuthorizationStatus: AVAuthorizationStatus = .notDetermined
+    @Published var onboardingPhase: OnboardingPhase = .completed
+
+    var isTutorialMode: Bool {
+        onboardingPhase == .tutorial
+    }
 
     let session = ARSession()
     private let delegate = FaceSessionDelegate()
     private var wasHolding: Bool = false
     private var hasStartedSession: Bool = false
+    private var transitionTask: Task<Void, Never>?
 
     // MARK: - Haptics
     // Light tap when the expression is recognized (guide image turns green),
@@ -58,8 +72,18 @@ final class FaceTrackingViewModel: ObservableObject {
         }
         session.delegate = delegate
         
-        // Check initial authorization status
-        checkCameraAuthorization()
+        // Check initial authorization status and onboarding state
+        let authStatus = AVCaptureDevice.authorizationStatus(for: .video)
+        cameraAuthorizationStatus = authStatus
+
+        let hasCompletedOnboarding = UserDefaults.standard.bool(forKey: Self.hasLaunchedBeforeKey)
+        if hasCompletedOnboarding {
+            onboardingPhase = .completed
+            routine = FaceAction.defaultRoutine
+        } else {
+            routine = FaceAction.tutorialRoutine
+            onboardingPhase = (authStatus == .denied || authStatus == .restricted) ? .tutorial : .intro
+        }
     }
     
     // MARK: - Camera Authorization
@@ -126,6 +150,8 @@ final class FaceTrackingViewModel: ObservableObject {
     }
 
     func restartRoutine() {
+        transitionTask?.cancel()
+        transitionTask = nil
         routine = FaceAction.defaultRoutine
         currentActionIndex = 0
         isRoutineComplete = false
@@ -138,6 +164,49 @@ final class FaceTrackingViewModel: ObservableObject {
         lastCountTime = nil
         
         // Don't reset hasStartedSession - session is still running
+    }
+
+    // MARK: - Onboarding & Tutorial
+    func proceedFromOnboardingIntro() async {
+        await requestCameraPermission()
+        transitionTask?.cancel()
+        transitionTask = nil
+        routine = FaceAction.tutorialRoutine
+        currentActionIndex = 0
+        isRoutineComplete = false
+        wasHolding = false
+        isHolding = false
+        isTransitioning = false
+        holdStartTime = nil
+        lastCountTime = nil
+
+        withAnimation(.easeInOut) {
+            onboardingPhase = .tutorial
+        }
+    }
+
+    func skipTutorial() {
+        guard onboardingPhase == .tutorial else { return }
+        completeTutorial()
+    }
+
+    private func completeTutorial() {
+        transitionTask?.cancel()
+        transitionTask = nil
+        UserDefaults.standard.set(true, forKey: Self.hasLaunchedBeforeKey)
+
+        wasHolding = false
+        isHolding = false
+        isTransitioning = false
+        isRoutineComplete = false
+        holdStartTime = nil
+        lastCountTime = nil
+
+        withAnimation(.easeInOut) {
+            routine = FaceAction.defaultRoutine
+            currentActionIndex = 0
+            onboardingPhase = .completed
+        }
     }
 
     private func handle(_ event: FaceSessionEvent) {
@@ -288,23 +357,32 @@ final class FaceTrackingViewModel: ObservableObject {
         lastCountTime = nil
         
         // Transition to next action after 1 second
-        Task {
+        transitionTask?.cancel()
+        transitionTask = Task {
             try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled else { return }
             
             if currentActionIndex + 1 < routine.count {
                 currentActionIndex += 1
+                isTransitioning = false
+            } else if onboardingPhase == .tutorial {
+                completeTutorial()
             } else {
                 isRoutineComplete = true
+                isTransitioning = false
             }
-            
-            isTransitioning = false
         }
     }
     
     func skipCurrentAction() {
         guard !isRoutineComplete else { return }
+        transitionTask?.cancel()
+        transitionTask = nil
+        isTransitioning = false
         wasHolding = false
         isHolding = false
+        holdStartTime = nil
+        lastCountTime = nil
         if currentActionIndex + 1 < routine.count {
             currentActionIndex += 1
         } else {

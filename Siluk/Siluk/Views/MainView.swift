@@ -3,10 +3,9 @@ import ARKit
 import SceneKit
 
 struct MainView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var faceTrackingVM = FaceTrackingViewModel()
     @State private var showSettings = false
-    @State private var showOnboarding = false
-    @State private var isReadyToStart = false
     @Bindable private var settings = AppSettings.shared
 
     // Diameter of the Face ID style cutout as a fraction of the shorter screen side.
@@ -15,7 +14,15 @@ struct MainView: View {
     
     var body: some View {
         ZStack {
-            if faceTrackingVM.isSupported {
+            if !faceTrackingVM.isSupported {
+                unsupportedScreen
+            } else if faceTrackingVM.onboardingPhase == .intro {
+                OnboardingView(
+                    onStart: {
+                        await faceTrackingVM.proceedFromOnboardingIntro()
+                    }
+                )
+            } else {
                 // Check camera authorization status
                 switch faceTrackingVM.cameraAuthorizationStatus {
                 case .authorized:
@@ -27,25 +34,14 @@ struct MainView: View {
                 @unknown default:
                     permissionRequestView
                 }
-            } else {
-                unsupportedScreen
             }
         }
         .sheet(isPresented: $showSettings) {
             SettingsView()
         }
-        .sheet(isPresented: $showOnboarding) {
-            OnboardingView(isPresented: $showOnboarding)
-                .presentationDetents([.large])
-                .interactiveDismissDisabled()
-        }
-        .onAppear {
-            checkFirstLaunch()
-        }
-        .onChange(of: showOnboarding) { isShowing in
-            // When onboarding is dismissed and camera is authorized, start the session
-            if !isShowing && faceTrackingVM.cameraAuthorizationStatus == .authorized && isReadyToStart {
-                faceTrackingVM.start()
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase == .active {
+                faceTrackingVM.checkCameraAuthorization()
             }
         }
     }
@@ -56,16 +52,10 @@ struct MainView: View {
             // AR camera background
             ARCameraView(session: faceTrackingVM.session)
                 .ignoresSafeArea()
-                .onAppear {
-                    // Only start if not showing onboarding
-                    if !showOnboarding {
-                        faceTrackingVM.start()
-                    } else {
-                        isReadyToStart = true
-                    }
-                }
+                .onAppear { faceTrackingVM.start() }
                 .onDisappear { faceTrackingVM.pause() }
 
+            
             // MARK: center overlay, Guide Image
             if settings.showGuideImage, let action = faceTrackingVM.currentAction, !faceTrackingVM.isRoutineComplete, !faceTrackingVM.isTransitioning {
                 GeometryReader { geometry in
@@ -101,7 +91,7 @@ struct MainView: View {
                     .animation(.spring(response: 0.3, dampingFraction: 0.6), value: settings.guideImageScale)
                     .animation(.spring(response: 0.3, dampingFraction: 0.6), value: settings.useWhiteImage)
                     .transition(.scale.combined(with: .opacity))
-                    .id("\(action.id)-\(action.currentSubStepIndex)-\(settings.useWhiteImage)")
+                    .id("\(action.id)-\(action.currentSubStepIndex)-\(settings.useWhiteImage)-\(faceTrackingVM.isTutorialMode)")
                 }
             }
 
@@ -128,20 +118,23 @@ struct MainView: View {
                 .allowsHitTesting(false)
             }
 
-            if faceTrackingVM.isRoutineComplete {
-                CompletionCard(onRestart: {
-                    faceTrackingVM.restartRoutine()
-                })
-                .padding(20)
-            }
+            
 
             //MARK: top information + bottom buttons
             VStack(alignment: .leading, spacing: 0) {
+                let tutorialGoal = faceTrackingVM.currentAction?.repeatGoal ?? 3
+                let tutorialCompleted = faceTrackingVM.currentAction?.completedCount ?? 0
+
                 // Overall routine progress bar at the very top
                 LinearStepProgressView(
-                    currentStep: faceTrackingVM.currentActionIndex + 1,
-                    totalSteps: faceTrackingVM.routine.count,
+                    currentStep: faceTrackingVM.isTutorialMode
+                        ? min(tutorialCompleted + 1, tutorialGoal)
+                        : faceTrackingVM.currentActionIndex + 1,
+                    totalSteps: faceTrackingVM.isTutorialMode
+                        ? tutorialGoal
+                        : faceTrackingVM.routine.count,
                     currentAction: faceTrackingVM.currentAction,
+                    leadingTitle: faceTrackingVM.isTutorialMode ? "사용법" : nil,
                     onSettingsTap: { showSettings = true }
                 )
                 .padding(.horizontal, 20)
@@ -171,25 +164,55 @@ struct MainView: View {
                 Spacer()
 
                 // Bottom buttons
-                HStack {
-                    Spacer()
+                if faceTrackingVM.isTutorialMode {
+                    HStack {
+                        Spacer()
 
-                    // Skip button - right
-                    Button(action: {
-                        withAnimation(.easeInOut) { faceTrackingVM.skipCurrentAction() }
-                    }){
-                        Text("건너뛰기")
-                            .fontWeight(.semibold)
-                            .padding(.vertical, 20)
-                            .padding(.horizontal, 20)
-                            .background(
-                                RoundedRectangle(cornerRadius: 45)
-                                    .fill(Color.accentColor)
-                            )
-                            .foregroundStyle(.white)
+                        Button {
+                            faceTrackingVM.skipTutorial()
+                        } label: {
+                            Text("사용법 건너뛰기")
+                                .font(.subheadline)
+                                .underline()
+                                .foregroundStyle(.white.opacity(0.75))
+                                .padding(.vertical, 8)
+                                .padding(.horizontal, 16)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+
+                        Spacer()
                     }
-                    .buttonStyle(.plain)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 12)
+                } else {
+                    HStack {
+                        Spacer()
+
+                        // Skip button - right
+                        Button(action: {
+                            withAnimation(.easeInOut) { faceTrackingVM.skipCurrentAction() }
+                        }){
+                            Text("건너뛰기")
+                                .fontWeight(.semibold)
+                                .padding(.vertical, 20)
+                                .padding(.horizontal, 20)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 45)
+                                        .fill(Color.accentColor)
+                                )
+                                .foregroundStyle(.white)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(20)
                 }
+            }
+            
+            if faceTrackingVM.isRoutineComplete {
+                CompletionCard(onRestart: {
+                    faceTrackingVM.restartRoutine()
+                })
                 .padding(20)
             }
         }
@@ -231,11 +254,6 @@ struct MainView: View {
             Button(action: {
                 Task {
                     await faceTrackingVM.requestCameraPermission()
-                    
-                    // If permission granted, check if we should show onboarding first
-                    if faceTrackingVM.cameraAuthorizationStatus == .authorized {
-                        checkFirstLaunch()
-                    }
                 }
             }) {
                 Text("카메라 접근 허용")
@@ -283,27 +301,8 @@ struct MainView: View {
                     .cornerRadius(12)
             }
         }
-        .padding(40)
+            .padding(40)
     }
-    
-    // MARK: - Onboarding Check
-    private func checkFirstLaunch() {
-        let hasLaunchedBefore = UserDefaults.standard.bool(forKey: UserDefaultsKeys.hasLaunchedBefore)
-        
-        if !hasLaunchedBefore && faceTrackingVM.cameraAuthorizationStatus == .authorized {
-            // First launch with camera permission: show onboarding
-            isReadyToStart = true
-            showOnboarding = true
-        } else if hasLaunchedBefore && faceTrackingVM.cameraAuthorizationStatus == .authorized {
-            // Not first launch and has permission: start immediately
-            faceTrackingVM.start()
-        }
-    }
-}
-
-// MARK: - UserDefaults Keys
-private enum UserDefaultsKeys {
-    static let hasLaunchedBefore = "hasLaunchedBefore"
 }
 
 // MARK: - Face ID Style Cutout Overlay

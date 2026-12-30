@@ -1,8 +1,12 @@
 import SwiftUI
+import AVFoundation
 
 // MARK: - Onboarding View
 struct OnboardingView: View {
-    @Binding var isPresented: Bool
+    var onStart: () async -> Void = {
+        _ = await AVCaptureDevice.requestAccess(for: .video)
+    }
+    @State private var isRequestingPermission = false
     
     // MARK: - Constants
     private enum LayoutConstants {
@@ -35,31 +39,68 @@ struct OnboardingView: View {
     // MARK: - Body
     var body: some View {
         VStack(spacing: 0) {
+            topTitleSection
+
+            Spacer(minLength: 0)
+
+            titleImageSection
             titleSection
             subTitleSection
-            featuresListSection
-            Spacer()
+
+            Spacer(minLength: 0)
+
+            buttonTextSection
             startButton
         }
         .padding(LayoutConstants.horizontalPadding)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(.systemBackground))
     }
     
     // MARK: - View Components
-    private var titleSection: some View {
-        Text("실룩에 오신 것을 환영합니다.")
-            .font(.title)
+    private var topTitleSection: some View {
+        Text("실룩.")
+            .font(.title2)
             .fontWeight(.bold)
             .frame(maxWidth: .infinity, alignment: .leading)
+//            .padding(.top, LayoutConstants.horizontalPadding)
+    }
+    private var titleImageSection: some View {
+        Image("SmileFace")
+            .resizable()
+            .scaledToFit()
+            .padding(40)
+    }
+    
+    private var titleSection: some View {
+        Text("만나서 반가워요.")
+            .font(.largeTitle)
+            .fontWeight(.bold)
+            .frame(maxWidth: .infinity, alignment: .center)
             .padding(.top, LayoutConstants.horizontalPadding)
+            .padding(.bottom, 10)
+        
 //            .padding(.vertical, LayoutConstants.verticalPadding)
     }
     private var subTitleSection: some View {
-        Text("열심히 얼굴을 실룩여봐요!")
-            .font(.title3)
-            .foregroundStyle(.gray)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.bottom, LayoutConstants.verticalPadding)
+        VStack{
+            Text("먼저 미소부터 지어봐요!")
+            Text("표정을 지었다가 힘을 풀면 한번이에요.")
+        }
+        .font(.title3)
+        .foregroundStyle(.gray)
+        .frame(maxWidth: .infinity, alignment: .center)
+        .padding(.bottom, LayoutConstants.verticalPadding)
+    }
+    
+    private var buttonTextSection: some View {
+        VStack{
+            Text("카메라로 표정변화를 인식해요.")
+            Text("얼굴 사진과 영상은 저장하지 않아요.")
+        }
+        .font(.caption)
+        .foregroundStyle(.gray)
+        .frame(maxWidth: .infinity, alignment: .center)
     }
     
     private var featuresListSection: some View {
@@ -72,17 +113,22 @@ struct OnboardingView: View {
     
     private var startButton: some View {
         Button {
-            // Mark onboarding as completed
-            UserDefaults.standard.set(true, forKey: "hasLaunchedBefore")
-            isPresented = false
+            guard !isRequestingPermission else { return }
+            isRequestingPermission = true
+
+            Task {
+                await onStart()
+                isRequestingPermission = false
+            }
         } label: {
-            Text("시작하기")
+            Text("카메라 켜고 시작하기")
                 .font(.headline)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, LayoutConstants.buttonVerticalPadding)
         }
         .buttonStyle(.borderedProminent)
         .tint(.green)
+        .disabled(isRequestingPermission)
         .padding(LayoutConstants.horizontalPadding)
     }
 }
@@ -156,6 +202,6 @@ private struct FeatureRow: View {
 }
 
 
-#Preview{
-    OnboardingView(isPresented: .constant(true))
+#Preview {
+    OnboardingView()
 }
