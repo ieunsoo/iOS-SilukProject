@@ -3,6 +3,7 @@ import SwiftUI
 struct SettingsView: View {
     @Bindable var settings = AppSettings.shared
     @Environment(\.dismiss) private var dismiss
+    var onReturnHome: (() -> Void)? = nil
     
     var body: some View {
         NavigationStack {
@@ -90,6 +91,23 @@ struct SettingsView: View {
                 } footer: {
                     Text("민감도가 높을수록 작은 얼굴 변화에도 쉽게 동작을 인식합니다.")
                 }
+
+                if let onReturnHome {
+                    Section {
+                        Button(role: .destructive) {
+                            onReturnHome()
+                            dismiss()
+                        } label: {
+                            HStack {
+                                Spacer()
+                                Label("홈 화면으로 돌아가기", systemImage: "house")
+                                    .fontWeight(.semibold)
+                                    .foregroundStyle(.red)
+                                Spacer()
+                            }
+                        }
+                    }
+                }
             }
             .navigationTitle("설정")
             .navigationBarTitleDisplayMode(.inline)
@@ -121,6 +139,10 @@ struct SettingsView: View {
     }
 }
 
-#Preview {
+#Preview("From Home") {
     SettingsView()
+}
+
+#Preview("From Training") {
+    SettingsView(onReturnHome: {})
 }

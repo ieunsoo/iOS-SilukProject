@@ -1,359 +1,306 @@
 import SwiftUI
-import ARKit
-import SceneKit
+
+enum MainRoute: Hashable {
+    case training(UUID)
+    case complete
+}
 
 struct MainView: View {
-    @Environment(\.scenePhase) private var scenePhase
-    @StateObject private var faceTrackingVM = FaceTrackingViewModel()
-    @State private var showSettings = false
     @Bindable private var settings = AppSettings.shared
+    @State private var showSettings = false
+    @State private var showRoutineSheet = false
+    @State private var pendingStartAfterSheetDismiss = false
+    @State private var navigationPath: [MainRoute] = []
 
-    // Diameter of the Face ID style cutout as a fraction of the shorter screen side.
-    // Shared by the cutout overlay and the instruction text placed below it.
-    private let cutoutFraction: CGFloat = 0.7
-    
+    // MARK: - Constants
+    private enum LayoutConstants {
+        static let horizontalPadding: CGFloat = 24
+        static let cutoutFraction: CGFloat = 0.68
+        static let cutoutVerticalOffsetRatio: CGFloat = -0.13
+        static let accentGreen = Color(red: 0.05, green: 0.86, blue: 0.12)
+        static let sheetBackground = Color(red: 0.11, green: 0.11, blue: 0.118)
+    }
+
     var body: some View {
-        ZStack {
-            if !faceTrackingVM.isSupported {
-                unsupportedScreen
-            } else if faceTrackingVM.onboardingPhase == .intro {
-                OnboardingView(
-                    onStart: {
-                        await faceTrackingVM.proceedFromOnboardingIntro()
+        NavigationStack(path: $navigationPath) {
+            ZStack {
+                // Full-screen layer: Character + FaceCutoutOverlay + Text below circle
+                GeometryReader { fullGeometry in
+                    let diameter = min(fullGeometry.size.width, fullGeometry.size.height) * LayoutConstants.cutoutFraction
+                    let verticalOffset = fullGeometry.size.height * LayoutConstants.cutoutVerticalOffsetRatio
+                    let center = CGPoint(
+                        x: fullGeometry.size.width / 2,
+                        y: fullGeometry.size.height / 2 + verticalOffset
+                    )
+                    let circleBottomY = center.y + (diameter / 2)
+
+                    ZStack(alignment: .top) {
+                        Color.black
+
+                        // Center character image framed inside FaceCutoutOverlay's circle
+                        Circle()
+                            .fill(Color.white)
+                            .frame(width: diameter, height: diameter)
+                            .position(center)
+
+                        Image("SmileFace")
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: diameter * 1.03, height: diameter * 1.03)
+                            .position(center)
+
+                        FaceCutoutOverlay(
+                            circleFraction: LayoutConstants.cutoutFraction,
+                            verticalOffset: verticalOffset,
+                            overlayColor: .black
+                        )
+
+                        cutoutAccentMarks(center: center, radius: diameter / 2)
+
+                        titleSection
+                            .padding(.horizontal, LayoutConstants.horizontalPadding)
+                            .padding(.top, circleBottomY + 46)
                     }
-                )
-            } else {
-                // Check camera authorization status
-                switch faceTrackingVM.cameraAuthorizationStatus {
-                case .authorized:
-                    cameraView
-                case .notDetermined:
-                    permissionRequestView
-                case .denied, .restricted:
-                    permissionDeniedView
-                @unknown default:
-                    permissionRequestView
+                }
+                .ignoresSafeArea()
+
+                // Safe-area layer: Top navigation header & Bottom routine CTA
+                VStack(spacing: 0) {
+                    topTitleSection
+                        .padding(.top, 8)
+
+                    Spacer()
+
+                    routineSummarySection
+                        .padding(.bottom, 16)
+
+                    startButton
+                        .padding(.bottom, 12)
+                }
+                .padding(.horizontal, LayoutConstants.horizontalPadding)
+            }
+            .background(Color.black.ignoresSafeArea())
+            .toolbar(.hidden, for: .navigationBar)
+            .preferredColorScheme(.dark)
+            .navigationDestination(for: MainRoute.self) { route in
+                switch route {
+                case .training(let sessionID):
+                    TrainingView(
+                        customRoutine: settings.configuredRoutine,
+                        onRoutineComplete: {
+                            if navigationPath.last != .complete {
+                                navigationPath.append(.complete)
+                            }
+                        },
+                        onReturnHome: {
+                            navigationPath.removeAll()
+                        }
+                    )
+                    .id(sessionID)
+                    .toolbar(.hidden, for: .navigationBar)
+                    .navigationBarBackButtonHidden(true)
+                    .preferredColorScheme(.light)
+
+                case .complete:
+                    CompleteView(
+                        onReturnHome: {
+                            navigationPath.removeAll()
+                        }
+                    )
+                    .toolbar(.hidden, for: .navigationBar)
+                    .navigationBarBackButtonHidden(true)
                 }
             }
         }
         .sheet(isPresented: $showSettings) {
             SettingsView()
+                .preferredColorScheme(.light)
         }
-        .onChange(of: scenePhase) { _, newPhase in
-            if newPhase == .active {
-                faceTrackingVM.checkCameraAuthorization()
+        .sheet(
+            isPresented: $showRoutineSheet,
+            onDismiss: {
+                if pendingStartAfterSheetDismiss {
+                    pendingStartAfterSheetDismiss = false
+                    startTraining()
+                }
             }
+        ) {
+            RoutineSelectionSheet(
+                onStart: {
+                    pendingStartAfterSheetDismiss = true
+                    showRoutineSheet = false
+                }
+            )
+            .presentationDetents([.fraction(0.9)])
+            .presentationCornerRadius(32)
+            .presentationDragIndicator(.hidden)
+            .presentationBackground(LayoutConstants.sheetBackground)
+            .preferredColorScheme(.dark)
         }
     }
-    
-    // MARK: - Camera View
-    var cameraView: some View {
+
+    // MARK: - Navigation
+    private func startTraining() {
+        guard !settings.configuredRoutine.isEmpty else { return }
+        navigationPath.append(.training(UUID()))
+    }
+
+    // MARK: - Decorative Accent Marks Around Cutout
+    private func cutoutAccentMarks(center: CGPoint, radius: CGFloat) -> some View {
         ZStack {
-            // AR camera background
-            ARCameraView(session: faceTrackingVM.session)
-                .ignoresSafeArea()
-                .onAppear { faceTrackingVM.start() }
-                .onDisappear { faceTrackingVM.pause() }
-
-            
-            // MARK: center overlay, Guide Image
-            if settings.showGuideImage, let action = faceTrackingVM.currentAction, !faceTrackingVM.isRoutineComplete, !faceTrackingVM.isTransitioning {
-                GeometryReader { geometry in
-                    // Calculate size based on the shorter side of the screen (maintains consistent size on rotation)
-                    let minDimension = min(geometry.size.width, geometry.size.height)
-                    let baseSize = minDimension / 2.5
-                    let imageSize = baseSize * settings.guideImageScale
-
-                    // Determine image name (based on white image usage)
-                    let imageSuffix = settings.useWhiteImage ? "_white" : ""
-                    let normalImageName = "\(action.currentImageName)\(imageSuffix)"
-                    let highlightImageName = "\(action.currentImageName)_green"
-
-                    ZStack {
-                        // Normal image (white or default)
-                        Image(normalImageName)
-                            .resizable()
-                            .scaledToFit()
-                            .frame(width: imageSize, height: imageSize)
-                            .scaleEffect(faceTrackingVM.isHolding ? 1.1 : 1.0)
-                            .opacity(faceTrackingVM.isHolding ? 0 : 0.7)
-
-                        // Green image (on success)
-                        Image(highlightImageName)
-                            .resizable()
-                            .scaledToFit()
-                            .frame(width: imageSize, height: imageSize)
-                            .scaleEffect(faceTrackingVM.isHolding ? 1.1 : 1.0)
-                            .opacity(faceTrackingVM.isHolding ? 0.7 : 0)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .animation(.spring(response: 0.3, dampingFraction: 0.6), value: faceTrackingVM.isHolding)
-                    .animation(.spring(response: 0.3, dampingFraction: 0.6), value: settings.guideImageScale)
-                    .animation(.spring(response: 0.3, dampingFraction: 0.6), value: settings.useWhiteImage)
-                    .transition(.scale.combined(with: .opacity))
-                    .id("\(action.id)-\(action.currentSubStepIndex)-\(settings.useWhiteImage)-\(faceTrackingVM.isTutorialMode)")
-                }
-            }
-
-            // Face ID style dark layer with a circular cutout in the center
-            FaceCutoutOverlay(circleFraction: cutoutFraction)
-
-            // Instruction text centered right below the cutout circle
-            if !faceTrackingVM.isRoutineComplete, let action = faceTrackingVM.currentAction {
-                GeometryReader { geometry in
-                    let diameter = min(geometry.size.width, geometry.size.height) * cutoutFraction
-                    Text(faceTrackingVM.isHolding ? "얼굴 인식 완료!" : action.currentInstruction)
-                        .font(.title3)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(faceTrackingVM.isHolding ? Color.green : Color.white)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 40)
-                        .frame(maxWidth: .infinity)
-                        .animation(.spring(response: 0.4, dampingFraction: 0.8), value: faceTrackingVM.isHolding)
-                        .position(
-                            x: geometry.size.width / 2,
-                            y: geometry.size.height / 2 + diameter / 2 + 40
-                        )
-                }
-                .allowsHitTesting(false)
-            }
-
-            
-
-            //MARK: top information + bottom buttons
-            VStack(alignment: .leading, spacing: 0) {
-                let tutorialGoal = faceTrackingVM.currentAction?.repeatGoal ?? 3
-                let tutorialCompleted = faceTrackingVM.currentAction?.completedCount ?? 0
-
-                // Overall routine progress bar at the very top
-                LinearStepProgressView(
-                    currentStep: faceTrackingVM.isTutorialMode
-                        ? min(tutorialCompleted + 1, tutorialGoal)
-                        : faceTrackingVM.currentActionIndex + 1,
-                    totalSteps: faceTrackingVM.isTutorialMode
-                        ? tutorialGoal
-                        : faceTrackingVM.routine.count,
-                    currentAction: faceTrackingVM.currentAction,
-                    leadingTitle: faceTrackingVM.isTutorialMode ? "사용법" : nil,
-                    onSettingsTap: { showSettings = true }
+            // Top-right 3 accent lines
+            Capsule()
+                .fill(LayoutConstants.accentGreen)
+                .frame(width: 23, height: 5.5)
+                .rotationEffect(.degrees(-63))
+                .position(
+                    x: center.x + radius * 0.96,
+                    y: center.y - radius * 0.78
                 )
-                .padding(.horizontal, 20)
-                .padding(.bottom, 20)
 
-                // Top information text (drawn directly on the black layer)
-                if let action = faceTrackingVM.currentAction {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(action.name)
-                            .font(.largeTitle)
-                            .fontWeight(.heavy)
-                            .foregroundStyle(.white)
+            Capsule()
+                .fill(LayoutConstants.accentGreen)
+                .frame(width: 28, height: 5.5)
+                .rotationEffect(.degrees(-28))
+                .position(
+                    x: center.x + radius * 1.10,
+                    y: center.y - radius * 0.64
+                )
 
-                        Text(action.actionDescription)
-                            .font(.headline)
-                            .foregroundStyle(.white)
+            Capsule()
+                .fill(LayoutConstants.accentGreen)
+                .frame(width: 15, height: 5.5)
+                .position(
+                    x: center.x + radius * 1.12,
+                    y: center.y - radius * 0.49
+                )
 
-                        Text("팁: \(action.recognitionTip)")
-                            .foregroundStyle(.gray)
-                            .font(.caption)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 20)
-                    .padding(.top, 20)
-                }
+            // Left 2 accent lines
+            Capsule()
+                .fill(LayoutConstants.accentGreen)
+                .frame(width: 15, height: 5.5)
+                .rotationEffect(.degrees(4))
+                .position(
+                    x: center.x - radius * 1.18,
+                    y: center.y + radius * 0.22
+                )
 
-                Spacer()
-
-                // Bottom buttons
-                if faceTrackingVM.isTutorialMode {
-                    HStack {
-                        Spacer()
-
-                        Button {
-                            faceTrackingVM.skipTutorial()
-                        } label: {
-                            Text("사용법 건너뛰기")
-                                .font(.subheadline)
-                                .underline()
-                                .foregroundStyle(.white.opacity(0.75))
-                                .padding(.vertical, 8)
-                                .padding(.horizontal, 16)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-
-                        Spacer()
-                    }
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 12)
-                } else {
-                    HStack {
-                        Spacer()
-
-                        // Skip button - right
-                        Button(action: {
-                            withAnimation(.easeInOut) { faceTrackingVM.skipCurrentAction() }
-                        }){
-                            Text("건너뛰기")
-                                .fontWeight(.semibold)
-                                .padding(.vertical, 20)
-                                .padding(.horizontal, 20)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 45)
-                                        .fill(Color.accentColor)
-                                )
-                                .foregroundStyle(.white)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    .padding(20)
-                }
-            }
-            
-            if faceTrackingVM.isRoutineComplete {
-                CompletionCard(onRestart: {
-                    faceTrackingVM.restartRoutine()
-                })
-                .padding(20)
-            }
+            Capsule()
+                .fill(LayoutConstants.accentGreen)
+                .frame(width: 21, height: 5.5)
+                .rotationEffect(.degrees(-24))
+                .position(
+                    x: center.x - radius * 1.17,
+                    y: center.y + radius * 0.36
+                )
         }
-    }
-    
-    private var unsupportedScreen: some View {
-        VStack(spacing: 20) {
-            Image(systemName: "faceid")
-                .font(.system(size: 64))
-                .foregroundColor(.secondary)
-            Text("얼굴 인식을 지원하지 않는 기기입니다")
-                .font(.title2.bold())
-            Text(faceTrackingVM.statusMessage)
-                .font(.body)
-                .foregroundColor(.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 40)
-        }
-    }
-    
-    // MARK: - Permission Request View
-    private var permissionRequestView: some View {
-        VStack(spacing: 30) {
-            Image(systemName: "camera.fill")
-                .font(.system(size: 80))
-                .foregroundColor(.accentColor)
-            
-            VStack(spacing: 12) {
-                Text("카메라 접근 권한이 필요합니다")
-                    .font(.title.bold())
-
-                Text("이 앱은 얼굴 인식을 통해 얼굴 운동을 안내합니다. 계속하려면 카메라 접근을 허용해 주세요.")
-                    .font(.body)
-                    .foregroundColor(.secondary)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 40)
-            }
-            
-            Button(action: {
-                Task {
-                    await faceTrackingVM.requestCameraPermission()
-                }
-            }) {
-                Text("카메라 접근 허용")
-                    .font(.headline)
-                    .foregroundColor(.white)
-                    .padding(.vertical, 16)
-                    .padding(.horizontal, 32)
-                    .background(Color.accentColor)
-                    .cornerRadius(12)
-            }
-        }
-        .padding(40)
-    }
-    
-    // MARK: - Permission Denied View
-    private var permissionDeniedView: some View {
-        VStack(spacing: 30) {
-            Image(systemName: "camera.fill.badge.exclamationmark")
-                .font(.system(size: 80))
-                .foregroundColor(.red)
-            
-            VStack(spacing: 12) {
-                Text("카메라 접근이 거부되었습니다")
-                    .font(.title.bold())
-
-                Text("이 앱을 사용하려면 설정에서 카메라 접근을 허용해 주세요.")
-                    .font(.body)
-                    .foregroundColor(.secondary)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 40)
-            }
-            
-            Button(action: {
-                // Open app settings
-                if let settingsURL = URL(string: UIApplication.openSettingsURLString) {
-                    UIApplication.shared.open(settingsURL)
-                }
-            }) {
-                Text("설정 열기")
-                    .font(.headline)
-                    .foregroundColor(.white)
-                    .padding(.vertical, 16)
-                    .padding(.horizontal, 32)
-                    .background(Color.accentColor)
-                    .cornerRadius(12)
-            }
-        }
-            .padding(40)
-    }
-}
-
-// MARK: - Face ID Style Cutout Overlay
-/// A dark layer covering the whole screen with a circular hole punched in the
-/// center, mimicking iOS Face ID enrollment. The camera behind shows through the hole.
-struct FaceCutoutOverlay: View {
-    /// Diameter of the circular hole as a fraction of the shorter screen side.
-    var circleFraction: CGFloat = 1
-    /// Fill color / opacity of the surrounding mask.
-    var overlayColor: Color = .black.opacity(0.9)
-    /// Ring drawn around the cutout edge.
-    var ringColor: Color = .white.opacity(0.9)
-    var ringWidth: CGFloat = 4
-
-    var body: some View {
-        GeometryReader { geometry in
-            let diameter = min(geometry.size.width, geometry.size.height) * circleFraction
-            let center = CGPoint(x: geometry.size.width / 2, y: geometry.size.height / 2)
-
-            ZStack {
-                // Dark mask with the circle cut out (even-odd rule punches the hole)
-                overlayColor
-                    .mask {
-                        Rectangle()
-                            .overlay {
-                                Circle()
-                                    .frame(width: diameter, height: diameter)
-                                    .position(center)
-                                    .blendMode(.destinationOut)
-                            }
-                            .compositingGroup()
-                    }
-
-                // Edge ring around the cutout
-//                Circle()
-//                    .stroke(ringColor, lineWidth: ringWidth)
-//                    .frame(width: diameter, height: diameter)
-//                    .position(center)
-            }
-        }
-        .ignoresSafeArea()
         .allowsHitTesting(false)
     }
+
+    // MARK: - View Components
+    private var topTitleSection: some View {
+        HStack(alignment: .center, spacing: 0) {
+            HStack(alignment: .bottom, spacing: 2) {
+                Text("실룩")
+                    .font(.system(size: 30, weight: .heavy))
+                    .tracking(-1)
+                    .foregroundStyle(.white)
+
+                Circle()
+                    .fill(LayoutConstants.accentGreen)
+                    .frame(width: 7, height: 7)
+                    .padding(.bottom, 6)
+            }
+
+            Spacer()
+
+            Button {
+                showSettings = true
+            } label: {
+                Image(systemName: "gearshape")
+                    .font(.system(size: 23, weight: .regular))
+                    .foregroundStyle(.white)
+            }
+            .buttonStyle(.plain)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var titleSection: some View {
+        VStack(spacing: 0) {
+            Text("오늘의 얼굴 운동")
+                .font(.system(size: 16, weight: .bold))
+                .foregroundStyle(LayoutConstants.accentGreen)
+                .padding(.bottom, 10)
+
+            Text("오늘도 실룩해 볼까요?")
+                .font(.system(size: 30, weight: .heavy))
+                .tracking(-0.8)
+                .foregroundStyle(.white)
+                .multilineTextAlignment(.center)
+                .padding(.bottom, 14)
+
+            Text("가볍게 윙크부터 시작해요.")
+                .font(.system(size: 17, weight: .regular))
+                .foregroundStyle(Color(white: 0.56))
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var routineSummarySection: some View {
+        Button {
+            showRoutineSheet = true
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "list.bullet")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(Color(white: 0.55))
+
+                HStack(spacing: 6) {
+                    Text("\(settings.configuredRoutine.count)가지 동작")
+                        .foregroundStyle(.white)
+                    Text("·")
+                        .foregroundStyle(Color(white: 0.55))
+                    Text("각 \(settings.routineRepeatGoal)회")
+                        .foregroundStyle(.white)
+                }
+                .font(.system(size: 16, weight: .semibold))
+                .monospacedDigit()
+
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color(white: 0.55))
+            }
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var startButton: some View {
+        let isEmpty = settings.configuredRoutine.isEmpty
+
+        return Button {
+            startTraining()
+        } label: {
+            Text("오늘의 운동 시작")
+                .font(.system(size: 19, weight: .bold))
+                .foregroundStyle(.black)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 19)
+                .background(
+                    Capsule()
+                        .fill(LayoutConstants.accentGreen)
+                )
+        }
+        .buttonStyle(.plain)
+        .disabled(isEmpty)
+        .opacity(isEmpty ? 0.35 : 1.0)
+    }
 }
 
-// MARK: - Preview
-/// Renders the real camera screen. In the canvas the AR feed shows as a blank
-/// background (ARKit needs a device), but the overlay design and live sample data
-/// from FaceTrackingViewModel's default routine render exactly as in the app.
-#Preview("Camera Screen") {
-    MainView().cameraView
+#Preview {
+    MainView()
 }
-
-

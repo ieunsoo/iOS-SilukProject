@@ -59,8 +59,12 @@ struct OnboardingView: View {
     
     // MARK: - View Components
     private var topTitleSection: some View {
-        Text("실룩.")
-            .font(.title2)
+        HStack(spacing: 0){
+            Text("실룩")
+            Text(".")
+                .foregroundStyle(.green)
+        }
+            .font(.title)
             .fontWeight(.bold)
             .frame(maxWidth: .infinity, alignment: .leading)
 //            .padding(.top, LayoutConstants.horizontalPadding)

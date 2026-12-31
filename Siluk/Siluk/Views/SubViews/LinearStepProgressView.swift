@@ -83,7 +83,8 @@ struct LinearStepProgressView: View {
                         ForEach(0..<action.repeatGoal, id: \.self) { index in
                             Capsule()
                                 .fill(index < action.completedCount ? Color.green : Color.white.opacity(0.3))
-                                .frame(width: 30, height: 4)
+                                .frame(maxWidth: 30)
+                                .frame(height: 4)
                                 .animation(
                                     .spring(response: 0.3, dampingFraction: 0.5),
                                     value: action.completedCount

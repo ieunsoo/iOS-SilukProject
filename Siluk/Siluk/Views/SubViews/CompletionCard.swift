@@ -32,13 +32,13 @@ struct CompletionCard: View {
             .lineSpacing(3)
             
             Button(action: onRestart) {
-                Label("다시 시작", systemImage: "arrow.counterclockwise")
+                Label("홈 화면으로 돌아가기", systemImage: "house")
                     .font(.headline)
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 12)
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 30)
+                    .padding(.vertical, 15)
                     .background(
-                        RoundedRectangle(cornerRadius: 12)
+                        RoundedRectangle(cornerRadius: 20)
                             .fill(Color.accentColor)
                     )
             }

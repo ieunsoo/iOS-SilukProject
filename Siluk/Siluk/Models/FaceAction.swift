@@ -111,8 +111,26 @@ struct FaceAction: Identifiable, Equatable {
         return currentSubStep?.excludedAnchors ?? []
     }
 
+    func withRepeatGoal(_ goal: Int) -> FaceAction {
+        FaceAction(
+            id: id,
+            name: name,
+            instruction: instruction,
+            imageName: imageName,
+            requiredAnchors: requiredAnchors,
+            detectionMode: detectionMode,
+            repeatGoal: goal,
+            completedCount: 0,
+            actionDescription: actionDescription,
+            recognitionTip: recognitionTip,
+            subSteps: subSteps,
+            currentSubStepIndex: 0
+        )
+    }
+
     static func == (lhs: FaceAction, rhs: FaceAction) -> Bool {
-        lhs.id == rhs.id && 
+        lhs.id == rhs.id &&
+        lhs.repeatGoal == rhs.repeatGoal &&
         lhs.completedCount == rhs.completedCount &&
         lhs.currentSubStepIndex == rhs.currentSubStepIndex
     }

@@ -13,7 +13,7 @@ enum OnboardingPhase {
 
 @MainActor
 final class FaceTrackingViewModel: ObservableObject {
-    private static let hasLaunchedBeforeKey = "hasLaunchedBefore"
+    static let hasLaunchedBeforeKey = "hasLaunchedBefore"
 
     @Published var isSupported: Bool = true
     @Published var statusMessage: String = "초기화 중..."
@@ -24,12 +24,15 @@ final class FaceTrackingViewModel: ObservableObject {
     @Published var isTransitioning: Bool = false // Added transition state
     @Published var cameraAuthorizationStatus: AVAuthorizationStatus = .notDetermined
     @Published var onboardingPhase: OnboardingPhase = .completed
+    @Published var showTutorialCompletionRing: Bool = false
+    @Published var tutorialRingProgress: CGFloat = 0
 
     var isTutorialMode: Bool {
         onboardingPhase == .tutorial
     }
 
     let session = ARSession()
+    private let customRoutineOverride: [FaceAction]?
     private let delegate = FaceSessionDelegate()
     private var wasHolding: Bool = false
     private var hasStartedSession: Bool = false
@@ -66,7 +69,21 @@ final class FaceTrackingViewModel: ObservableObject {
         return routine[currentActionIndex]
     }
 
-    init() {
+    private var activeConfiguredRoutine: [FaceAction] {
+        if let customRoutineOverride, !customRoutineOverride.isEmpty {
+            return customRoutineOverride
+        }
+        let configured = AppSettings.shared.configuredRoutine
+        return configured.isEmpty ? FaceAction.defaultRoutine : configured
+    }
+
+    init(customRoutine: [FaceAction]? = nil) {
+        if let customRoutine, !customRoutine.isEmpty {
+            self.customRoutineOverride = customRoutine
+        } else {
+            self.customRoutineOverride = nil
+        }
+
         delegate.onEvent = { [weak self] event in
             self?.handle(event)
         }
@@ -76,10 +93,13 @@ final class FaceTrackingViewModel: ObservableObject {
         let authStatus = AVCaptureDevice.authorizationStatus(for: .video)
         cameraAuthorizationStatus = authStatus
 
+        let configured = activeConfiguredRoutine
         let hasCompletedOnboarding = UserDefaults.standard.bool(forKey: Self.hasLaunchedBeforeKey)
-        if hasCompletedOnboarding {
+
+        // When launched explicitly with a selected routine from MainView, run that routine directly.
+        if customRoutineOverride != nil || hasCompletedOnboarding {
             onboardingPhase = .completed
-            routine = FaceAction.defaultRoutine
+            routine = configured
         } else {
             routine = FaceAction.tutorialRoutine
             onboardingPhase = (authStatus == .denied || authStatus == .restricted) ? .tutorial : .intro
@@ -152,7 +172,7 @@ final class FaceTrackingViewModel: ObservableObject {
     func restartRoutine() {
         transitionTask?.cancel()
         transitionTask = nil
-        routine = FaceAction.defaultRoutine
+        routine = activeConfiguredRoutine
         currentActionIndex = 0
         isRoutineComplete = false
         wasHolding = false
@@ -177,6 +197,8 @@ final class FaceTrackingViewModel: ObservableObject {
         wasHolding = false
         isHolding = false
         isTransitioning = false
+        showTutorialCompletionRing = false
+        tutorialRingProgress = 0
         holdStartTime = nil
         lastCountTime = nil
 
@@ -202,8 +224,9 @@ final class FaceTrackingViewModel: ObservableObject {
         holdStartTime = nil
         lastCountTime = nil
 
-        withAnimation(.easeInOut) {
-            routine = FaceAction.defaultRoutine
+        withAnimation(.easeInOut(duration: 0.35)) {
+            showTutorialCompletionRing = false
+            routine = activeConfiguredRoutine
             currentActionIndex = 0
             onboardingPhase = .completed
         }
@@ -355,18 +378,37 @@ final class FaceTrackingViewModel: ObservableObject {
         // Reset timing control for next action
         holdStartTime = nil
         lastCountTime = nil
+
+        let isFinishingTutorial = (onboardingPhase == .tutorial && currentActionIndex + 1 >= routine.count)
+        if isFinishingTutorial {
+            tutorialRingProgress = 0
+            showTutorialCompletionRing = true
+        }
         
-        // Transition to next action after 1 second
+        // Transition to next action (animate clockwise green ring first when finishing tutorial)
         transitionTask?.cancel()
         transitionTask = Task {
+            if isFinishingTutorial {
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+
+                withAnimation(.easeInOut(duration: 0.75)) {
+                    tutorialRingProgress = 1.0
+                }
+
+                try? await Task.sleep(for: .milliseconds(1150))
+                guard !Task.isCancelled else { return }
+
+                completeTutorial()
+                return
+            }
+
             try? await Task.sleep(for: .seconds(1))
             guard !Task.isCancelled else { return }
             
             if currentActionIndex + 1 < routine.count {
                 currentActionIndex += 1
                 isTransitioning = false
-            } else if onboardingPhase == .tutorial {
-                completeTutorial()
             } else {
                 isRoutineComplete = true
                 isTransitioning = false
